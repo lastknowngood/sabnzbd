@@ -3010,6 +3010,7 @@ html[data-color-scheme="night" i] {
 
 .search-bar {
     display: flex;
+    flex-wrap: wrap;
     gap: 10px;
     align-items: center;
     margin-bottom: 10px;
@@ -3017,6 +3018,7 @@ html[data-color-scheme="night" i] {
 
 .search-bar .input-group {
     flex: 1 1 auto;
+    min-width: 220px;
 }
 
 .search-bar-tools {
@@ -3175,6 +3177,11 @@ html[data-color-scheme="night" i] {
 .search-col-grab {
     width: 150px;
     text-align: right;
+}
+
+.search-table thead th {
+    padding: 8px !important;
+    height: auto;
 }
 
 .search-table thead a {

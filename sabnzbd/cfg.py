@@ -785,8 +785,6 @@ apprise_target_queue_done = OptionStr("apprise", "apprise_target_queue_done")
 apprise_target_query_done_enable = OptionBool("apprise", "apprise_target_queue_done_enable", False)
 apprise_target_other = OptionStr("apprise", "apprise_target_other")
 apprise_target_other_enable = OptionBool("apprise", "apprise_target_other_enable", True)
-apprise_target_newhits = OptionStr("apprise", "apprise_target_newhits")
-apprise_target_newhits_enable = OptionBool("apprise", "apprise_target_newhits_enable", True)
 
 # [nscript]
 nscript_enable = OptionBool("nscript", "nscript_enable")

@@ -947,3 +947,79 @@ class TestSavedSearchesApi:
             )
         )
         assert json.loads(response.body)["nzbsearch"] == []
+
+
+class TestAtimtoReviewRegressions:
+    def test_api_grab_without_nzbname_uses_built_filename(self, monkeypatch):
+        # Regression: nzb_content is bytes; omitting nzbname must not crash
+        # with a bytes-vs-str regex TypeError.
+        captured = {}
+
+        class FakeAtimtoIndexer:
+            def build_nzb(self, filegroup, selected_files):
+                return b"<?xml version='1.0'?><!-- Atimto thread 42: My.Release --><nzb/>", "My.Release.nzb"
+
+        def fake_add_nzbfile(nzb_path, **kwargs):
+            captured["nzbname"] = kwargs["nzbname"]
+            return api.AddNzbFileResult.OK, ["SABnzbd_nzo_1"]
+
+        monkeypatch.setattr(api, "_nzbsearch_atimto_indexer", lambda: FakeAtimtoIndexer())
+        monkeypatch.setattr(api.sabnzbd.nzbparser, "add_nzbfile", fake_add_nzbfile)
+
+        response = run_async(
+            api.api_handler(QueryParams({"mode": "nzbsearch", "name": "grab", "filegroup": "42", "output": "json"}))
+        )
+        body = json.loads(response.body)
+        assert body["status"] is True
+        assert body["nzo_ids"] == ["SABnzbd_nzo_1"]
+        assert captured["nzbname"] == "My.Release"
+
+    def test_dotnet_ticks_handles_utc_minvalue_and_overflow(self):
+        # DateTime.MinValue with DateTimeKind.Utc has bit 62 set (non-zero)
+        assert atimto.dotnet_ticks_to_datetime(0x4000000000000000) == nzbsearch.UNKNOWN_AGE
+        # Pre-1970 date must also clamp to UNKNOWN_AGE (Windows .timestamp() safety)
+        assert atimto.dotnet_ticks_to_datetime(1000) == nzbsearch.UNKNOWN_AGE
+        # Out-of-range ticks (> year 9999) must not raise OverflowError
+        assert atimto.dotnet_ticks_to_datetime(0x3FFFFFFFFFFFFFFF) == nzbsearch.UNKNOWN_AGE
+
+    def test_int_conv_size_rejects_malformed_numbers(self):
+        assert atimto.int_conv_size(".KB") == 0
+        assert atimto.int_conv_size("1.2.3MB") == 0
+        assert atimto.int_conv_size("1.5 MB") == int(1.5 * 1024 * 1024)
+
+    def test_gzip_reader_rejects_truncated_stream(self):
+        import gzip
+
+        payload = gzip.compress(b"hello world" * 100)
+        truncated = payload[:-10]
+
+        class FakeSock:
+            def __init__(self, data):
+                self._buf = bytearray(data)
+
+            def recv(self, n):
+                chunk = bytes(self._buf[:n])
+                del self._buf[:n]
+                return chunk
+
+        stream = atimto.AtimtoStream.__new__(atimto.AtimtoStream)
+        stream._sock = FakeSock(truncated[2:])  # _read_gzip_response starts after 0x1f 0x8b
+        with pytest.raises(ConnectionError, match="Truncated Atimto gzip response"):
+            stream._read_gzip_response()
+
+    def test_api_detail_hints_zero_skips_hints(self, monkeypatch):
+        class FakeAtimtoIndexer:
+            def detail(self, filegroup):
+                return {"filegroup_id": filegroup, "files": [], "nfo": "pw: secret", "comments": [], "has_par2": False}
+
+            def hints_from_detail(self, detail):
+                raise AssertionError("hints_from_detail must not run when hints=0")
+
+        monkeypatch.setattr(api, "_nzbsearch_atimto_indexer", lambda: FakeAtimtoIndexer())
+        response = run_async(
+            api.api_handler(
+                QueryParams({"mode": "nzbsearch", "name": "detail", "filegroup": "42", "hints": "0", "output": "json"})
+            )
+        )
+        body = json.loads(response.body)
+        assert "password_hints" not in body["nzbsearch"]

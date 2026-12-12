@@ -949,6 +949,32 @@ class TestProcessJobMissingArticles:
         assert nzo.status == Status.COMPLETED
         assert not nzo.fail_msg
 
+    def test_missing_parts_reads_finished_files(self):
+        # Postproc runs after NzbFile objects have moved to finished_files
+        nzo = NzbObject.__new__(NzbObject)
+        finished_nzf = mock.Mock(
+            nzf_id="nzf1",
+            is_par2=False,
+            filename="archive.part01.rar",
+            decodetable=[mock.Mock(on_disk=True), mock.Mock(on_disk=False)],
+        )
+        par2_nzf = mock.Mock(
+            nzf_id="nzf2",
+            is_par2=True,
+            filename="archive.par2",
+            decodetable=[mock.Mock(on_disk=False)],
+        )
+        nzo.finished_files = [finished_nzf, par2_nzf]
+        nzo.files = []
+        assert nzo.missing_parts() == (1, ["archive.part01.rar"])
+
+    def test_zero_missing_parts_does_not_emit_zero_note(self):
+        nzo = self._make_nzo(bytes_missing=1000, extrapars={"test_job": []})
+        nzo.missing_parts = lambda limit=10: (0, [])
+        self._process_job(nzo)
+        reported = [call.args[1] for call in nzo.set_unpack_info.call_args_list if call.args[0] == "Download"]
+        assert not any("0 parts no longer delivered" in msg for msg in reported)
+
     def test_missing_articles_without_par2_is_completed_when_unsafe(self):
         nzo = self._make_nzo(bytes_missing=1000, extrapars={})
         with mock.patch.object(sabnzbd.cfg.safe_postproc, "get", return_value=False):

@@ -950,6 +950,7 @@ SKIN_TEXT = {
     "Glitter-searchCompleteIsIndexClaim": TT(
         '"Complete" is what the index posted - real availability shows as health % after the download.'
     ),
+    "Glitter-searchDetailNoNfo": TT("No NFO available"),
     "Glitter-searchFilterFiles": TT("Filter files"),
     "Glitter-multiOperations": TT("Multi-Operations"),
     "Glitter-multiSelect": TT("Hold shift key to select a range"),

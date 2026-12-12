@@ -144,12 +144,17 @@ DOTNET_EPOCH = datetime(1, 1, 1, tzinfo=timezone.utc)
 def dotnet_ticks_to_datetime(ticks: int) -> datetime:
     """Convert .NET DateTime ticks (including the Kind bits) into a UTC datetime.
 
-    ``DateTime.MinValue`` (ticks == 0) means "no date": 0001-01-01 would make
-    ``timestamp()`` raise on Windows, so it maps to UNKNOWN_AGE instead.
+    ``DateTime.MinValue`` (raw ticks == 0) or pre-1970 / out-of-range dates
+    would make ``timestamp()`` raise on Windows, so they map to UNKNOWN_AGE.
     """
-    if not ticks:
+    raw = ticks & 0x3FFFFFFFFFFFFFFF
+    if raw <= 0:
         return UNKNOWN_AGE
-    return DOTNET_EPOCH + timedelta(microseconds=(ticks & 0x3FFFFFFFFFFFFFFF) // 10)
+    try:
+        dt = DOTNET_EPOCH + timedelta(microseconds=raw // 10)
+    except OverflowError:
+        return UNKNOWN_AGE
+    return dt if dt >= UNKNOWN_AGE else UNKNOWN_AGE
 
 
 class Keystream:
@@ -317,24 +322,22 @@ class AtimtoStream:
         plain = bytearray()
         pending = b"\x1f\x8b"
         while not decompressor.eof:
-            if len(plain) > MAX_RESPONSE_SIZE:
+            remaining = MAX_RESPONSE_SIZE + 1 - len(plain)
+            if remaining <= 0:
                 raise AtimtoError("Atimto response exceeds the size cap")
             try:
-                plain += decompressor.decompress(pending, MAX_RESPONSE_SIZE + 1)
+                plain += decompressor.decompress(pending, remaining)
             except zlib.error as error:
                 raise AtimtoError(f"Malformed Atimto response: {error}") from error
+            if len(plain) > MAX_RESPONSE_SIZE:
+                raise AtimtoError("Atimto response exceeds the size cap")
             if decompressor.unconsumed_tail:
                 pending = decompressor.unconsumed_tail
-            else:
+            elif not decompressor.eof:
                 chunk = self._sock.recv(65536)
                 if not chunk:
-                    break
+                    raise ConnectionError("Truncated Atimto gzip response")
                 pending = chunk
-        if not decompressor.eof:
-            try:
-                plain += decompressor.flush()
-            except zlib.error as error:
-                raise AtimtoError(f"Truncated Atimto response: {error}") from error
         return bytes(plain)
 
     def read_response(self) -> tuple[int, bytes]:
@@ -526,8 +529,11 @@ class AtimtoClient:
             write_args(self.str)
             self.str.flush()
             reader = RpcReader(self.str.read_raw_response())
-            reader.check_error()
-            return parse(reader)
+            try:
+                reader.check_error()
+                return parse(reader)
+            except (EOFError, ValueError, KeyError, OverflowError, struct.error) as error:
+                raise AtimtoError(f"Malformed Atimto {method} response: {error}") from error
 
         return self._replayable(action)
 
@@ -1179,7 +1185,7 @@ class AtimtoIndexer:
                     f'<segment bytes="{part["size"]}" number="{part["part_num"]}">'
                     # The codec's message ids carry <...>; SABnzbd's NNTP layer
                     # adds the brackets itself, so the NZB stores the bare id
-                    f'{_xml_escape(part["message_id"].strip("<>"))}</segment>'
+                    f'{_xml_escape(part["message_id"].strip().strip("<>"))}</segment>'
                 )
             out.append("</segments>\n</file>\n")
         if not used:
@@ -1279,7 +1285,7 @@ class AtimtoIndexer:
 
 def int_conv_size(size_text: str) -> int:
     """Parse a binsearch size label ("335.67KB", "1.4 GB") into bytes."""
-    match = re.match(r"([\d.]+)\s*([KMGT]?B)", (size_text or "").strip(), re.IGNORECASE)
+    match = re.match(r"(\d+(?:\.\d+)?)\s*([KMGT]?B)", (size_text or "").strip(), re.IGNORECASE)
     if not match:
         return 0
     value = float(match.group(1))

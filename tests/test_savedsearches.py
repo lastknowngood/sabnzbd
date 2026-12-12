@@ -147,7 +147,7 @@ class TestCheckSavedSearches:
         _set_indexer(monkeypatch, indexer)
 
         assert savedsearches.check_saved_searches() == 1
-        assert notifications == [("Linux", "1 new hit(s) for saved search", "newhits")]
+        assert notifications == [("Linux", "Linux: 1 new hit(s) for saved search", "newhits")]
         assert store.entries()[0]["seen"][-1] == "3"
 
     def test_old_ids_do_not_notify(self, checker, monkeypatch):
@@ -199,7 +199,7 @@ class TestCheckSavedSearches:
         _set_indexer(monkeypatch, indexer)
 
         assert savedsearches.check_saved_searches() == 1
-        assert notifications == [("Linux", "1 new hit(s) for saved search", "newhits")]
+        assert notifications == [("Linux", "Linux: 1 new hit(s) for saved search", "newhits")]
 
     def test_rename_to_existing_title_replaces_it(self, store):
         store.save("Linux", "linux")
@@ -267,7 +267,7 @@ class TestCheckSavedSearches:
         _set_indexer(monkeypatch, _FakeIndexer([(results, len(results))]))
 
         assert savedsearches.check_saved_searches() == 1
-        assert notifications == [("Linux", "1 new hit(s) for saved search", "newhits")]
+        assert notifications == [("Linux", "Linux: 1 new hit(s) for saved search", "newhits")]
         assert store.entries()[0]["seen"][-1] == "2"
 
     def test_check_does_not_clobber_concurrent_changes(self, checker, monkeypatch, store):
@@ -312,3 +312,24 @@ class TestCheckSavedSearches:
         assert savedsearches.check_saved_searches() == 1
         seen = store.entries()[0]["seen"]
         assert seen == ["9000", "9001", "9002", "10000"]  # new ID appended, order kept
+
+    def test_rename_strips_source_title(self, store):
+        store.save("Linux", "linux")
+        assert store.rename("  Linux  ", "Ubuntu") is True
+        assert [entry["title"] for entry in store.entries()] == ["Ubuntu"]
+
+    def test_check_merges_concurrent_mark_seen(self, checker, monkeypatch):
+        store, _notifications = checker
+        now = int(time.time())
+        store.save("Linux", "linux", notify=True)
+        store.mark_seen("Linux", [1])
+
+        class ConcurrentSeenIndexer(_FakeIndexer):
+            def search(self, query, category_ids=()):
+                result = super().search(query, category_ids)
+                store.mark_seen("Linux", [1, 2])
+                return result
+
+        _set_indexer(monkeypatch, ConcurrentSeenIndexer([([_FakeResult(3, now)], 1)]))
+        assert savedsearches.check_saved_searches() == 1
+        assert store.entries()[0]["seen"] == ["1", "2", "3"]

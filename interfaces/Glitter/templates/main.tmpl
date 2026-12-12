@@ -153,7 +153,8 @@
             glitterTranslate.search.capped = "$T('Glitter-searchCapped')";
             glitterTranslate.search.zeroHits = "$T('Glitter-searchZeroHits')";
             glitterTranslate.search.noRepair = "$T('Glitter-searchNoRepair')";
-            glitterTranslate.search.completeIsIndexClaim = "$T('Glitter-searchCompleteIsIndexClaim')";
+            glitterTranslate.search.completeIsIndexClaim = "$T('Glitter-searchCompleteIsIndexClaim')".replace(/&quot;/g, '"');
+            glitterTranslate.search.noNfo = "$T('Glitter-searchDetailNoNfo')";
             glitterTranslate.search.filesSelected = "$T('Glitter-searchFilesSelected')";
             glitterTranslate.search.detailFilesCount = "$T('Glitter-searchDetailFilesCount')";
             glitterTranslate.search.spaceWarning = "$T('Glitter-searchSpaceWarning')";

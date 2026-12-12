@@ -102,7 +102,7 @@ class SavedSearches:
 
     def get(self, title: str) -> dict | None:
         title = (title or "").strip()
-        for entry in self._read():
+        for entry in self.entries():
             if entry["title"] == title:
                 return entry
         return None
@@ -130,6 +130,7 @@ class SavedSearches:
         return entry
 
     def rename(self, title: str, new_title: str) -> bool:
+        title = (title or "").strip()
         new_title = (new_title or "").strip()
         if not new_title:
             return False
@@ -166,6 +167,7 @@ class SavedSearches:
 
 
 SAVED_SEARCHES = SavedSearches()
+_CHECK_LOCK = threading.Lock()
 
 
 def _passes_filters(entry: dict, result) -> bool:
@@ -209,6 +211,15 @@ def check_saved_searches() -> int:
     search that took 30 seconds cannot clobber saves, deletes, renames or
     ``mark_seen`` from the UI in the meantime.
     """
+    if not _CHECK_LOCK.acquire(blocking=False):
+        return 0
+    try:
+        return _check_saved_searches_unlocked()
+    finally:
+        _CHECK_LOCK.release()
+
+
+def _check_saved_searches_unlocked() -> int:
     from sabnzbd import nzbsearch
     from sabnzbd.notifier import send_notification
 
@@ -269,7 +280,7 @@ def check_saved_searches() -> int:
                     notified += 1
                     send_notification(
                         title,  # the user's own title, never run through gettext
-                        T("%s new hit(s) for saved search") % len(new_ids),
+                        T("%s: %s new hit(s) for saved search") % (title, len(new_ids)),
                         "newhits",
                     )
                 # Keep insertion order (oldest first) so the cap rolls off
@@ -278,14 +289,41 @@ def check_saved_searches() -> int:
                 new_last_check = int(time.time())
 
             # Persist onto a fresh read under the lock: the entry may have
-            # been renamed, deleted or re-filtered while we searched.
+            # been renamed, deleted, re-filtered or marked seen while we searched.
+            snapshot_key = (
+                entry.get("query", ""),
+                entry.get("media", ""),
+                entry.get("min_size", ""),
+                entry.get("max_age", ""),
+                bool(entry.get("hide_erotic", True)),
+            )
             with SAVED_SEARCHES._lock:
                 fresh_entries = SAVED_SEARCHES._read()
+                updated = False
                 for fresh_entry in fresh_entries:
-                    if fresh_entry["title"] == title:
-                        fresh_entry["seen"] = new_seen
-                        fresh_entry["last_check"] = new_last_check
-                SAVED_SEARCHES._write(fresh_entries)
+                    if fresh_entry["title"] != title:
+                        continue
+                    fresh_key = (
+                        fresh_entry.get("query", ""),
+                        fresh_entry.get("media", ""),
+                        fresh_entry.get("min_size", ""),
+                        fresh_entry.get("max_age", ""),
+                        bool(fresh_entry.get("hide_erotic", True)),
+                    )
+                    if fresh_key != snapshot_key:
+                        break
+                    merged = [str(seen_id) for seen_id in fresh_entry.get("seen", [])]
+                    merged_set = set(merged)
+                    for seen_id in new_seen:
+                        if seen_id not in merged_set:
+                            merged.append(seen_id)
+                            merged_set.add(seen_id)
+                    fresh_entry["seen"] = merged[-MAX_SEEN_IDS:]
+                    fresh_entry["last_check"] = max(int(fresh_entry.get("last_check") or 0), new_last_check)
+                    updated = True
+                    break
+                if updated:
+                    SAVED_SEARCHES._write(fresh_entries)
 
         except Exception as error:
             logging.warning("Saved search check failed for %s: %s", title, error)

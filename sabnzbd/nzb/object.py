@@ -1382,10 +1382,16 @@ class NzbObject(TryList):
         """
         count = 0
         names = []
-        for nzf in self.files:
-            if nzf.is_par2:
+        seen_ids: set[str] = set()
+        finished_set = set(self.finished_files)
+        for nzf in (*self.finished_files, *self.files):
+            if nzf.is_par2 or nzf.nzf_id in seen_ids:
                 continue
-            missing = sum(1 for article in nzf.decodetable if not article.on_disk)
+            seen_ids.add(nzf.nzf_id)
+            if nzf in finished_set:
+                missing = sum(1 for article in nzf.decodetable if not article.on_disk)
+            else:
+                missing = sum(1 for article in nzf.decodetable if article.failed)
             if missing:
                 count += missing
                 if len(names) < limit:

@@ -264,7 +264,7 @@
                             <span class="glyphicon glyphicon-exclamation-sign" aria-hidden="true"></span>
                             <span data-bind="text: detailError"></span>
                         </div>
-                        <div class="search-detail-section" data-bind="visible: filesLoaded()">
+                        <div class="search-detail-section" data-bind="visible: filesLoaded() && !detailError()">
                             <h4>
                                 <span class="glyphicon glyphicon-list" aria-hidden="true"></span> $T('Glitter-searchDetailFiles')
                                 <small data-bind="text: glitterTranslate.search.filesSelected.replace('%s', selectedFileIds().length).replace('%s', files().length)"></small>
@@ -272,7 +272,7 @@
                             <!-- v2.3 journey C: "complete" is the index's claim;
                                  real availability shows up as health % after the
                                  download. Only relevant for Atimto rows. -->
-                            <p class="search-detail-hint" data-bind="visible: \$parent.isAtimto, text: glitterTranslate.search.completeIsIndexClaim"></p>
+                            <p class="search-detail-hint" data-bind="text: glitterTranslate.search.completeIsIndexClaim"></p>
                             <input type="text" class="form-control input-sm search-file-filter"
                                 aria-label="$T('Glitter-searchFilterFiles')"
                                 data-bind="textInput: fileFilter, attr: { placeholder: glitterTranslate.search.filterFiles }" />

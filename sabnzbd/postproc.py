@@ -425,9 +425,10 @@ def process_job(nzo: NzbObject) -> bool:
     parts_note = ""
     if nzo.bytes_missing:
         parts_count, parts_names = nzo.missing_parts()
-        parts_note = T("%s parts no longer delivered (retention/takedown)") % parts_count
-        if parts_names:
-            parts_note += ": " + ", ".join(parts_names)
+        if parts_count:
+            parts_note = T("%s parts no longer delivered (retention/takedown)") % parts_count
+            if parts_names:
+                parts_note += ": " + ", ".join(parts_names)
 
     # Download-processes can mark job as failed, skip all steps
     if nzo.fail_msg:

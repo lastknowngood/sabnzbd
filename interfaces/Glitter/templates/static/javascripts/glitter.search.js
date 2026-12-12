@@ -53,7 +53,7 @@ function SearchModel(parent) {
     self.saveNotify = ko.observable(true);
     self.renamingTitle = ko.observable('');
     self.renewTitle = ko.observable('');
-    self.pendingSeenTitle = ''; // set by openSaved; consumed by runSearch's done handler
+    self.lastSearchTerm = ko.observable('');
     self.configuredIndexers = ko.observableArray([]);
     self.capabilitiesLoaded = ko.observable(false);
 
@@ -207,7 +207,7 @@ function SearchModel(parent) {
 
     // "Currently popular": an empty query is the discover search (concept A1)
     self.isDiscover = ko.pureComputed(function () {
-        return self.hasSearched() && self.searchTerm().trim() === '' && self.hasResults();
+        return self.hasSearched() && self.lastSearchTerm() === '' && self.hasResults();
     });
 
     // German detection (concept A4, "Deutsch zuerst"): title heuristic plus
@@ -249,8 +249,9 @@ function SearchModel(parent) {
         });
     };
 
-    self.runSearch = function () {
-        if (self.isSearching()) return;
+    self.runSearch = function (seenTitle) {
+        var markSeenTitle = typeof seenTitle === 'string' ? seenTitle : '';
+        if (self.isSearching() && !markSeenTitle) return;
         var term = self.searchTerm().trim();
         self.loadCapabilities();
         var requestId = ++searchRequestId;
@@ -262,11 +263,15 @@ function SearchModel(parent) {
             // SABnzbd answers API errors with HTTP 200; surface them instead
             // of showing a silently empty result list.
             if (response && response.error) {
+                self.closeDetail();
+                self.results([]);
                 self.indexerStatus([{ name: 'SABnzbd', kind: '', ok: false, error: response.error, count: 0, capped: false, fallback: false }]);
                 self.hasSearched(true);
                 return;
             }
             var data = response.nzbsearch || {};
+            self.closeDetail();
+            self.lastSearchTerm(term);
             self.results(ko.utils.arrayMap(data.results || [], function (item) {
                 return new SearchResultVM(item, self);
             }));
@@ -279,15 +284,15 @@ function SearchModel(parent) {
             self.totalAvailable(data.total_available || 0);
             self.hasSearched(true);
             self.refreshGrabbed();
-            if (self.pendingSeenTitle) {
+            if (markSeenTitle) {
                 // Opening a saved search: the seen counter restarts from
                 // what the user actually sees (concept H, ID-based)
-                var seenTitle = self.pendingSeenTitle;
-                self.pendingSeenTitle = '';
-                self.markSeen(seenTitle);
+                self.markSeen(markSeenTitle);
             }
         }).fail(function () {
             if (requestId !== searchRequestId) return;
+            self.closeDetail();
+            self.results([]);
             self.indexerStatus([{ name: 'SABnzbd', kind: '', ok: false, error: 'request failed', count: 0, capped: false, fallback: false }]);
             self.hasSearched(true);
         }).always(function () {
@@ -354,6 +359,9 @@ function SearchModel(parent) {
         if (row.isAtimto) {
             params.filegroup = row.filegroup_id;
             var selected = row.selectedFileIds();
+            if (row.filesLoaded() && row.files().length > 0 && selected.length === 0) {
+                return; // all files explicitly unchecked; never silently grab everything
+            }
             if (selected.length > 0 && selected.length < row.files().length) {
                 params.files = selected.join(',');
             }
@@ -435,14 +443,13 @@ function SearchModel(parent) {
     ***/
     self.openDetail = function (row) {
         self.detailRow(row);
-        if (!row.isAtimto || row.filesLoaded()) return;
+        if (!row.isAtimto || row.filesLoaded() || row.detailLoading()) return;
         row.detailLoading(true);
         row.detailError('');
         callAPI({ mode: 'nzbsearch', name: 'detail', filegroup: row.filegroup_id, hints: 1 }, 120000).done(function (response) {
             // API errors arrive with HTTP 200; show them in the panel
             if (response && response.error) {
                 row.detailError(response.error);
-                row.filesLoaded(true);
                 return;
             }
             var data = response.nzbsearch || {};
@@ -459,7 +466,7 @@ function SearchModel(parent) {
             }));
             row.hasPar2(!!data.has_par2);
         }).fail(function () {
-            row.filesLoaded(true); // don't hammer a failing endpoint
+            row.detailError('request failed');
         }).always(function () {
             row.detailLoading(false);
         });
@@ -489,16 +496,29 @@ function SearchModel(parent) {
         alternatives.
     ***/
     self.openAlternatives = function (filegroupId, query, jobName) {
-        jQuery('a[href="#search-tab"]').tab('show');
+        self.resetFilters();
+        var tabLink = jQuery('a[href="#search-tab"]');
+        if (tabLink.length && tabLink.is(':visible')) {
+            tabLink.tab('show');
+        } else {
+            var searchSection = document.getElementById('search-tab');
+            if (searchSection && searchSection.scrollIntoView) {
+                searchSection.scrollIntoView({ behavior: 'smooth' });
+            }
+        }
         if (query) {
             self.searchTerm(query);
             self.runSearch();
             return;
         }
+        self.closeDetail();
         var row = new SearchResultVM({ filegroup_id: filegroupId, title: jobName || '', kind: 'atimto' }, self);
+        self.lastSearchTerm('');
         self.results([row]);
         self.hasSearched(true);
+        row.detailOpen(true);
         self.openDetail(row);
+        row.toggleSimilar();
     };
 
     /***
@@ -610,9 +630,9 @@ function SearchModel(parent) {
         self.mediaType(entry.media || '');
         self.minSizeMb(entry.min_size || '');
         self.maxAgeDays(entry.max_age || '');
+        self.textFilter('');
         self.hideErotic(entry.hide_erotic !== false);
-        self.pendingSeenTitle = entry.title;
-        self.runSearch();
+        self.runSearch(entry.title);
     };
 
     self.markSeen = function (title) {
@@ -626,8 +646,10 @@ function SearchModel(parent) {
     };
 
     // The readiness banner (concept A0) should show before the first search,
-    // not only after one - so ask the configured indexers at startup.
-    self.loadCapabilities();
+    // not only after one - but only when the search tab is actually rendered.
+    if (document.getElementById('search-tab')) {
+        self.loadCapabilities();
+    }
 }
 
 
@@ -682,7 +704,11 @@ function SearchResultVM(data, model) {
 
     self.grabDisabled = ko.pureComputed(function () {
         var state = self.grabState();
-        return state === 'grabbing' || state === 'done';
+        if (state === 'grabbing' || state === 'done') return true;
+        if (self.isAtimto && self.filesLoaded() && self.files().length > 0 && self.selectedFileIds().length === 0) {
+            return true;
+        }
+        return false;
     });
 
     // "Already grabbed" marking (concept B)
@@ -813,13 +839,17 @@ function DetailFileVM(data, row) {
     self.parts = data.parts || 0;
     self.complete = data.complete;
     self.isUpload = data.is_upload;
-    self.isPar2 = /\.par2$/i.test(self.name);
+    self.isPar2 = /\.par2\b/i.test(self.name);
     // A loose sample file gets its own "load sample" button (concept A6)
     self.isSample = /(^|[^a-z])sample([^a-z]|$)/i.test(self.name);
     self.selected = ko.observable(true); // default: everything
 
-    // Type icon for the file list (concept A6, Momentum-Bestätigung)
-    var extension = (self.name.split('.').pop() || '').toLowerCase();
+    // Type icon for the file list (concept A6, Momentum-Bestätigung).
+    // Usenet subjects often wrap the filename in quotes and append " yEnc (1/N)".
+    var quotedMatch = self.name.match(/"([^"]+)"/);
+    var fileTarget = quotedMatch ? quotedMatch[1] : self.name;
+    var extMatch = fileTarget.match(/\.([a-z0-9]{2,5})(?=["'\s]|$)/i);
+    var extension = extMatch ? extMatch[1].toLowerCase() : '';
     if (/^(mkv|avi|mp4|mov|wmv|flv|webm|m4v|mpg|mpeg|ts)$/.test(extension)) {
         self.iconClass = 'glyphicon-facetime-video';
     } else if (/^(mp3|flac|ogg|wav|m4a|aac|wma|opus)$/.test(extension)) {

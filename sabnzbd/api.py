@@ -1043,11 +1043,6 @@ async def _api_nzbsearch_grab(name: str, kwargs: QueryParams) -> Response:
         except Exception as error:
             logging.warning("Atimto grab of filegroup %s failed: %s", filegroup, error)
             return report(kwargs, error=str(error))
-        if not nzbname:
-            # The built NZB carries the release title in its header comment;
-            # use it instead of the random temp-file name.
-            title_match = re.search(r"<!-- Atimto thread \d+: (.*) -->", nzb_content[:500])
-            nzbname = title_match.group(1).strip() if title_match else ""
         fd, nzb_path = tempfile.mkstemp(suffix=".nzb", prefix="sabnzbd-atimto-")
         try:
             with os.fdopen(fd, "wb") as nzb_file:
@@ -1100,7 +1095,7 @@ async def _api_nzbsearch_detail(name: str, kwargs: QueryParams) -> Response:
         return report(kwargs, error=T("No Atimto indexer is enabled."))
     try:
         data = await run_in_threadpool(indexer.detail, filegroup)
-        if kwargs.get("hints"):
+        if int_conv(kwargs.get("hints")):
             # The NFO and comments are already in ``data`` - extracting the
             # hints from them saves two RPC round trips per detail click.
             data["password_hints"] = indexer.hints_from_detail(data)
