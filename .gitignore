@@ -42,6 +42,7 @@ tests/cache_gw*
 # Ignore all hidden directories at repo root, except used ones
 .*/
 !.github/
+!.githooks/
 !.tx/
 
 # Apple
