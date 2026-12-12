@@ -46,3 +46,14 @@ tests/cache_gw*
 
 # Apple
 .DS_Store
+
+# Local SABnzbd runtime and credential files (never commit)
+sabnzbd.ini
+admin/
+passwords.json
+saved_searches.json
+hist.json
+nzbsearch.json
+sab-api.json
+_nul
+
